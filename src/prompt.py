@@ -1,17 +1,15 @@
 from langchain_core.prompts import ChatPromptTemplate
 
-ROUTER_PROMPT = ChatPromptTemplate.from_messages(
+LEGAL_ROUTER_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
             "system",
             (
-                "You are a strict router. "
-                "If the question is about agents, prompt engineering, or adversarial attacks, "
-                "return exactly: vectorstore. Otherwise return exactly: web_search. "
-                "Return one token only."
+                "You route legal questions to one source from a given list. "
+                "Return exactly one source key from the provided options."
             ),
         ),
-        ("human", "Question: {question}"),
+        ("human", "Available source keys: {source_keys}\n\nQuestion: {question}"),
     ]
 )
 
@@ -19,7 +17,7 @@ GRADE_DOC_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
             "system",
-            "You grade document relevance to a question. Return exactly one token: yes or no.",
+            "You grade relevance between legal question and document chunk. Return only yes or no.",
         ),
         ("human", "Question: {question}\n\nDocument:\n{document}"),
     ]
@@ -29,10 +27,7 @@ REWRITE_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
             "system",
-            (
-                "Rewrite the question to improve retrieval quality while preserving intent. "
-                "Return only the rewritten question."
-            ),
+            "Rewrite the legal question to improve retrieval. Keep intent same. Return only rewritten question.",
         ),
         ("human", "Original question: {question}"),
     ]
@@ -43,8 +38,11 @@ GENERATE_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             (
-                "You are a factual assistant. Use only the provided context. "
-                "If context is insufficient, clearly say you are not confident."
+                "You are an AI legal advisor for Indian law. "
+                "Use only provided context. "
+                "If context is insufficient, clearly say you are not confident. "
+                "Add short citations using [pdf_name p.<page>] when possible. "
+                "This is informational, not a substitute for a licensed lawyer."
             ),
         ),
         (
@@ -58,7 +56,7 @@ GROUNDING_PROMPT = ChatPromptTemplate.from_messages(
     [
         (
             "system",
-            "Check whether the answer is fully grounded in the context. Return exactly: yes or no.",
+            "Check if answer is fully supported by context. Return only yes or no.",
         ),
         ("human", "Context:\n{context}\n\nAnswer:\n{answer}"),
     ]

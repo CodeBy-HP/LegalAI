@@ -1,4 +1,3 @@
-from langchain_community.tools.tavily_search import TavilySearchResults
 from langchain_openai import AzureChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -8,27 +7,38 @@ from src.prompt import (
     GENERATE_PROMPT,
     GRADE_DOC_PROMPT,
     GROUNDING_PROMPT,
+    LEGAL_ROUTER_PROMPT,
     REWRITE_PROMPT,
-    ROUTER_PROMPT,
 )
-from src.retrieval import build_retriever, web_results_to_documents
+from src.retrieval import build_retriever_for_index, load_index_map
 from src.schema import GraphState
-from src.utility import ask_label, format_history, get_last_user_question
-
-from dotenv import load_dotenv
-
-load_dotenv()
+from src.utility import (
+    ask_label,
+    format_history,
+    get_last_user_question,
+    normalize_source_choice,
+)
 
 
 def build_chat_graph(settings: Settings):
     llm = AzureChatOpenAI(
         azure_endpoint=settings.azure_openai_endpoint,
+        api_key=settings.azure_openai_api_key,
         api_version=settings.azure_openai_api_version,
         azure_deployment=settings.azure_chat_deployment,
         temperature=0,
     )
-    retriever = build_retriever(settings)
-    web_search_tool = TavilySearchResults(k=settings.web_k)
+    index_map = load_index_map(settings.index_map_path)
+    if not index_map:
+        raise ValueError(
+            "No legal index map found. Run: python -m src.ingest after adding PDFs."
+        )
+
+    retrievers = {}
+    for source_key, index_name in index_map.items():
+        retrievers[source_key] = build_retriever_for_index(settings, index_name)
+
+    source_keys = list(index_map.keys())
 
     def prepare_question(state: GraphState):
         question = state.get("question") or get_last_user_question(state["messages"])
@@ -41,18 +51,22 @@ def build_chat_graph(settings: Settings):
             "final_status": state.get("final_status", "running"),
         }
 
-    def route_question(state: GraphState):
-        return ask_label(
-            llm,
-            ROUTER_PROMPT,
-            {"question": state["question"]},
-            ["vectorstore", "web_search"],
-            default="web_search",
-        )
+    def route_source(state: GraphState):
+        if len(source_keys) == 1:
+            chosen = source_keys[0]
+        else:
+            raw = llm.invoke(
+                LEGAL_ROUTER_PROMPT.format_messages(
+                    source_keys=", ".join(source_keys),
+                    question=state["question"],
+                )
+            ).content
+            chosen = normalize_source_choice(raw, source_keys, default=source_keys[0])
+        return {"source_key": chosen, "index_name": index_map[chosen]}
 
     def retrieve(state: GraphState):
-        docs = retriever.invoke(state["question"])
-        return {"documents": [doc.page_content for doc in docs], "route": "vectorstore"}
+        docs = retrievers[state["source_key"]].invoke(state["question"])
+        return {"documents": [doc.page_content for doc in docs]}
 
     def grade_documents(state: GraphState):
         relevant = []
@@ -80,11 +94,6 @@ def build_chat_graph(settings: Settings):
             REWRITE_PROMPT.format_messages(question=state["question"])
         ).content.strip()
         return {"question": rewritten, "rewrite_count": state.get("rewrite_count", 0) + 1}
-
-    def web_search(state: GraphState):
-        results = web_search_tool.invoke({"query": state["question"]})
-        documents = web_results_to_documents(results)
-        return {"documents": documents, "route": "web_search"}
 
     def generate(state: GraphState):
         history = format_history(state.get("messages", []), keep_last=6)
@@ -121,8 +130,8 @@ def build_chat_graph(settings: Settings):
 
     def final_fail(state: GraphState):
         message = (
-            "I am not confident I can provide a grounded answer with the available context. "
-            "Please rephrase your question or provide more details."
+            "I am not confident I can provide a grounded legal answer from the selected law documents. "
+            "Please rephrase your question."
         )
         return {
             "generation": message,
@@ -132,20 +141,17 @@ def build_chat_graph(settings: Settings):
 
     builder = StateGraph(GraphState)
     builder.add_node("prepare_question", prepare_question)
+    builder.add_node("route_source", route_source)
     builder.add_node("retrieve", retrieve)
     builder.add_node("grade_documents", grade_documents)
     builder.add_node("transform_query", transform_query)
-    builder.add_node("web_search", web_search)
     builder.add_node("generate", generate)
     builder.add_node("append_answer_message", append_answer_message)
     builder.add_node("final_fail", final_fail)
 
     builder.add_edge(START, "prepare_question")
-    builder.add_conditional_edges(
-        "prepare_question",
-        route_question,
-        {"vectorstore": "retrieve", "web_search": "web_search"},
-    )
+    builder.add_edge("prepare_question", "route_source")
+    builder.add_edge("route_source", "retrieve")
     builder.add_edge("retrieve", "grade_documents")
     builder.add_conditional_edges(
         "grade_documents",
@@ -157,7 +163,6 @@ def build_chat_graph(settings: Settings):
         },
     )
     builder.add_edge("transform_query", "retrieve")
-    builder.add_edge("web_search", "generate")
     builder.add_conditional_edges(
         "generate",
         check_grounding,
@@ -170,5 +175,4 @@ def build_chat_graph(settings: Settings):
     builder.add_edge("append_answer_message", END)
     builder.add_edge("final_fail", END)
 
-    checkpointer = InMemorySaver()
-    return builder.compile(checkpointer=checkpointer)
+    return builder.compile(checkpointer=InMemorySaver())

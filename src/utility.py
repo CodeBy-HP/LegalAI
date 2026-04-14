@@ -24,3 +24,11 @@ def format_history(messages: list[AnyMessage], keep_last: int = 6) -> str:
         role = "user" if message.type == "human" else "assistant"
         lines.append(f"{role}: {message.content}")
     return "\n".join(lines)
+
+
+def normalize_source_choice(raw: str, allowed: list[str], default: str) -> str:
+    value = (raw or "").strip()
+    if value in allowed:
+        return value
+    lower_map = {item.lower(): item for item in allowed}
+    return lower_map.get(value.lower(), default)

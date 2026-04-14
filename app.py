@@ -5,9 +5,9 @@ import streamlit as st
 from src.chatbot import AdaptiveRAGChatbot
 from src.config import Settings
 
-st.set_page_config(page_title="Adaptive RAG Chatbot", page_icon="RAG", layout="centered")
-st.title("Adaptive RAG Chatbot")
-st.caption("Deterministic LangGraph chatbot with routing, retrieval grading, and grounding checks.")
+st.set_page_config(page_title="AI Legal Advisor", page_icon="LAW", layout="centered")
+st.title("AI Legal Advisor")
+st.caption("Indian law assistant with per-PDF Pinecone indexes and grounded answers.")
 
 
 @st.cache_resource
@@ -51,7 +51,10 @@ if user_input:
             response = chatbot.ask(user_input, thread_id=st.session_state.thread_id)
         answer = response["answer"]
         status = response["status"]
+        source_key = response.get("source_key", "")
         st.markdown(answer)
+        if source_key:
+            st.caption(f"Source used: {source_key}")
         if status == "failed":
             st.caption("Status: fallback response due to grounding retry limit.")
 

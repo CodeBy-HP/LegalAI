@@ -21,4 +21,6 @@ class AdaptiveRAGChatbot:
             "answer": result.get("generation", ""),
             "status": result.get("final_status", "unknown"),
             "question": result.get("question", question),
+            "source_key": result.get("source_key", ""),
+            "index_name": result.get("index_name", ""),
         }

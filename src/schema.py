@@ -5,7 +5,8 @@ from langgraph.graph import MessagesState
 
 class GraphState(MessagesState):
     question: str
-    route: str
+    source_key: str
+    index_name: str
     documents: List[str]
     generation: str
     rewrite_count: int
